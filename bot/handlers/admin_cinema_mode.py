@@ -1,10 +1,3 @@
-"""Админка → «🎬 Режим киноафиши»: какая афиша открывается по кнопке «Афиша кинотеатров».
-
-old — прежняя афиша; new_admin — новая (окно со списком фильмов) только админу, остальным прежняя; new — новая всем.
-Значение хранится в БД (bot_settings, ключ ui.cinema_mode) и главнее config.yaml (ui.cinema_mode); «Сбросить к конфигу»
-удаляет значение из БД. Включение для всех (new) требует подтверждения.
-Callback_data: cim:menu  cim:set:<mode>  cim:ok:<mode>  cim:reset
-"""
 from __future__ import annotations
 
 from loguru import logger
