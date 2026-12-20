@@ -13,3 +13,12 @@ session/
 tests/
 *.md
 migrate_production.py
+
+.env.*
+*.csv
+*.dump
+*.jsonl
+*.jsonl.gz
+*.log
+dump_*.sql
+full_dump.sql
