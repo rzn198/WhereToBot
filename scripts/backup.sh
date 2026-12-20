@@ -13,7 +13,10 @@ CONF="${WTB_BACKUP_CONF:-/etc/wtb-backup.conf}"
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/backups}"
 AGE_RECIPIENT="${AGE_RECIPIENT:-}"            # публичный ключ age (age1...), приватный хранит владелец
-RCLONE_REMOTE="${RCLONE_REMOTE:-}"            # например gdrive:wheretobot-backups ; пусто = без выгрузки
+RCLONE_REMOTE="${RCLONE_REMOTE:-}"            # например gdrive:wheretobot-backups ; пусто = без выгрузки на Drive
+TELEGRAM_UPLOAD="${TELEGRAM_UPLOAD:-1}"       # 1 = отправлять зашифрованный архив файлом админу в Telegram (лимит файла 50 МБ)
+TELEGRAM_MAX_MB="${TELEGRAM_MAX_MB:-45}"
+BACKUP_CHAT_ID="${BACKUP_CHAT_ID:-}"          # куда слать файлы бэкапа (личный чат, группа или канал, где бот админ); пусто = ADMIN_USER_ID. Алерты о сбоях всегда идут админу
 SESSION_VOLUME="${SESSION_VOLUME:-wheretobot_session}"
 KEEP_DAILY_DAYS="${KEEP_DAILY_DAYS:-14}"
 KEEP_WEEKLY_DAYS="${KEEP_WEEKLY_DAYS:-56}"
@@ -35,6 +38,15 @@ notify() {    # сообщение админу через бота; токен 
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
     | curl -fsS --max-time 20 -K - --data-urlencode "chat_id=$chat" --data-urlencode "text=$text" -o /dev/null \
     || log "notify: отправка не удалась"
+}
+
+tg_send_file() {   # $1 = файл, $2 = подпись; токен не попадает в аргументы процесса
+  local file="$1" caption="$2" token chat
+  token="$(env_get TELEGRAM_BOT_TOKEN)"; chat="${BACKUP_CHAT_ID:-$(env_get ADMIN_USER_ID)}"
+  [ -n "$token" ] && [ -n "$chat" ] || return 1
+  printf 'url = "https://api.telegram.org/bot%s/sendDocument"\n' "$token" \
+    | curl -fsS --max-time 120 -K - --form-string "chat_id=$chat" --form-string "caption=$caption" \
+        --form-string "disable_notification=true" -F "document=@${file}" -o /dev/null
 }
 
 fail() { log "ОШИБКА: $*"; notify "❌ Бэкап WhereToBot не удался: $*"; exit 1; }
@@ -127,27 +139,48 @@ log "5/6 очистка старых копий на сервере"
 find "$BACKUP_DIR/daily"  -name 'wtb-*.tar.age' -mtime "+$KEEP_DAILY_DAYS"  -delete
 find "$BACKUP_DIR/weekly" -name 'wtb-*.tar.age' -mtime "+$KEEP_WEEKLY_DAYS" -delete
 
-log "6/6 выгрузка на удалённое хранилище"
-UPLOAD="не настроена"
-UPLOAD_OK=1
+log "6/6 выгрузка копий"
+UPLOADS=()        # что удалось
+UPLOAD_ERRORS=()  # что не удалось
 if [ -n "$RCLONE_REMOTE" ]; then
   if rclone copyto "$FILE" "$RCLONE_REMOTE/daily/$NAME" --retries 3 \
      && { [ "$IS_SUNDAY" = 0 ] || rclone copyto "$FILE" "$RCLONE_REMOTE/weekly/$NAME" --retries 3; }; then
     rclone delete "$RCLONE_REMOTE/daily"  --min-age "${KEEP_REMOTE_DAILY_DAYS}d"  >/dev/null 2>&1 || true
     rclone delete "$RCLONE_REMOTE/weekly" --min-age "${KEEP_REMOTE_WEEKLY_DAYS}d" >/dev/null 2>&1 || true
-    UPLOAD="выгружен на $RCLONE_REMOTE"
+    UPLOADS+=("Google Drive")
   else
-    UPLOAD="ОШИБКА выгрузки"; UPLOAD_OK=0
+    UPLOAD_ERRORS+=("Google Drive")
   fi
 fi
 
 secs=$(( $(date +%s) - t0 ))
-kb=$(( $(stat -c %s "$FILE") / 1024 ))
-SUMMARY="${NAME} · ${kb} КБ · БД: ${tables_test} таблиц, events ${events_test} · проверка восстановления пройдена · ${UPLOAD} · ${secs} с"
-log "готово: $SUMMARY"
-if [ "$UPLOAD_OK" = 0 ]; then
-  notify "⚠️ WhereToBot: бэкап создан на сервере, но НЕ выгружен на Google Drive (проверь rclone/токен). $SUMMARY"
+bytes="$(stat -c %s "$FILE")"
+kb=$(( bytes / 1024 ))
+SUMMARY="${NAME} · ${kb} КБ · БД: ${tables_test} таблиц, events ${events_test} · проверка восстановления пройдена"
+
+if [ "$TELEGRAM_UPLOAD" = 1 ]; then
+  if [ "$bytes" -gt $(( TELEGRAM_MAX_MB * 1024 * 1024 )) ]; then
+    log "архив больше ${TELEGRAM_MAX_MB} МБ, в Telegram не отправляю"
+    UPLOAD_ERRORS+=("Telegram (файл больше ${TELEGRAM_MAX_MB} МБ)")
+  elif tg_send_file "$FILE" "✅ WhereToBot бэкап: ${SUMMARY}"; then
+    UPLOADS+=("Telegram")
+  else
+    UPLOAD_ERRORS+=("Telegram")
+  fi
+fi
+
+if [ "${#UPLOADS[@]}" = 0 ] && [ -z "$RCLONE_REMOTE" ] && [ "$TELEGRAM_UPLOAD" != 1 ]; then
+  UPLOAD_NOTE="копия только на сервере (выгрузка не настроена)"
+else
+  UPLOAD_NOTE="отправлено: ${UPLOADS[*]:-никуда}"
+fi
+log "готово: ${SUMMARY} · ${UPLOAD_NOTE} · ${secs} с"
+if [ "${#UPLOAD_ERRORS[@]}" -gt 0 ]; then
+  notify "⚠️ WhereToBot: бэкап создан на сервере, но НЕ отправлен: ${UPLOAD_ERRORS[*]}. ${SUMMARY}"
   exit 1
-elif [ "$IS_SUNDAY" = 1 ] || [ "$NOTIFY_OK" = 1 ]; then
-  notify "✅ WhereToBot: $SUMMARY"
+fi
+# Когда архив ушёл в Telegram, подпись к файлу уже служит отчётом, отдельное сообщение не нужно.
+# Если Telegram как способ отправки не используется, сообщаем об успехе по воскресеньям (или при NOTIFY_OK=1).
+if [ "$TELEGRAM_UPLOAD" != 1 ] && { [ "$IS_SUNDAY" = 1 ] || [ "$NOTIFY_OK" = 1 ]; }; then
+  notify "✅ WhereToBot: ${SUMMARY} · ${UPLOAD_NOTE} · ${secs} с"
 fi
