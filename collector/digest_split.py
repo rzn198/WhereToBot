@@ -218,6 +218,7 @@ async def apply_digest_split(pool, channel: str, parsed: list, now: datetime, cf
     if not cfg.applies(channel):
         return parsed
     own_client = False
+    stats = {'digests': 0, 'items': 0, 'fallbacks': 0}
     try:
         markers = _markers(deduplication_cfg)
         if client is None:
@@ -228,7 +229,7 @@ async def apply_digest_split(pool, channel: str, parsed: list, now: datetime, cf
         for message, events, published_at in parsed:
             try:
                 new_events, used = await _process_one(pool, channel, message, events, published_at, now, cfg,
-                                                      channel_id_of(message), client, markers, calls, audit_path)
+                                                      channel_id_of(message), client, markers, calls, audit_path, stats)
             except Exception as e:
                 logger.error(f"DIGEST_SPLIT_ERROR | channel={channel} msg_id={getattr(message, 'id', '?')} | "
                              f"{type(e).__name__}: {e} — прежнее поведение")
@@ -242,13 +243,21 @@ async def apply_digest_split(pool, channel: str, parsed: list, now: datetime, cf
     finally:
         if own_client and client is not None:
             try:
+                from shared import ai_usage
+                if client.stats.calls or stats['digests']:
+                    ai_usage.append({'process': 'digest_split', 'channel': channel, 'digests': stats['digests'],
+                                     'items': stats['items'], 'fallbacks': stats['fallbacks'],
+                                     **ai_usage.client_fields(client)})
+            except Exception:
+                pass
+            try:
                 await client.aclose()
             except Exception:
                 pass
 
 
 async def _process_one(pool, channel, message, events, published_at, now, cfg: SplitConfig, channel_id: int,
-                       client: AIClient, markers: ListMarkers, calls_so_far: int, audit_path):
+                       client: AIClient, markers: ListMarkers, calls_so_far: int, audit_path, stats: dict | None = None):
     """(события для сохранения, сделано запросов к ИИ)."""
     if len(events) != 1 or events[0].position != 0:
         return events, 0
@@ -278,6 +287,8 @@ async def _process_one(pool, channel, message, events, published_at, now, cfg: S
         logger.warning(f"DIGEST_SPLIT_FALLBACK | channel={channel} | msg_id={message.id} | reason=ИИ недоступен")
         return events, 0
 
+    stats = stats if stats is not None else {'digests': 0, 'items': 0, 'fallbacks': 0}
+    stats['digests'] += 1
     pub_day = published_at.date()
     rec = {'ts': now.isoformat(), 'channel': channel, 'msg_id': message.id, 'published': pub_day.isoformat(),
            'mode': cfg.mode, 'chars': len(text)}
@@ -286,11 +297,13 @@ async def _process_one(pool, channel, message, events, published_at, now, cfg: S
     except AIUnavailable as e:
         logger.warning(f"DIGEST_SPLIT_FALLBACK | channel={channel} | msg_id={message.id} | reason=ИИ недоступен: {e}")
         write_audit({**rec, 'ok': False, 'reason': f'ai_unavailable: {e}'}, audit_path)
+        stats['fallbacks'] += 1
         _remember(channel_id, message.id)
         return events, 1
     except BadSplit as e:
         logger.warning(f"DIGEST_SPLIT_FALLBACK | channel={channel} | msg_id={message.id} | reason={e}")
         write_audit({**rec, 'ok': False, 'reason': str(e)}, audit_path)
+        stats['fallbacks'] += 1
         _remember(channel_id, message.id)
         return events, 1
 
@@ -299,6 +312,7 @@ async def _process_one(pool, channel, message, events, published_at, now, cfg: S
     write_audit({**rec, 'ok': True, 'items': len(items), 'bad_dates': bad_dates,
                  'lines': [{'date': i.date.isoformat() if i.date else None, 'line': i.line[:300]} for i in items]},
                 audit_path)
+    stats['items'] += len(items)
     if cfg.mode != 'on':
         _remember(channel_id, message.id)
         return events, 1

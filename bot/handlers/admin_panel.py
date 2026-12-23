@@ -56,6 +56,7 @@ async def handle_admin_panel(
         [InlineKeyboardButton('👁 Скрытые события', callback_data='admin_panel:hidden_events')],
         [InlineKeyboardButton('📢 Алерт', callback_data='admin_panel:alert')],
         [InlineKeyboardButton('📨 Предпросмотр пуша', callback_data='admin_panel:push_preview')],
+        [InlineKeyboardButton('📋 Как дела', callback_data='admin_panel:status')],
         [InlineKeyboardButton('🧩 Запуск дедупа', callback_data='ddr:menu')],
         [InlineKeyboardButton('🪟 Режим категорий', callback_data='uim:menu')],
         [InlineKeyboardButton('🎬 Режим киноафиши', callback_data='cim:menu')],
@@ -147,6 +148,24 @@ async def handle_admin_push_preview(
         result = f'Ошибка предпросмотра: {type(e).__name__}'
     if not result.startswith('Отправлено'):
         await context.bot.send_message(chat_id=chat_id, text=result)
+
+
+async def handle_admin_status(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Сводка «как дела» по запросу админа (то же сообщение, что приходит по расписанию)."""
+    query = update.callback_query
+    await query.answer()
+
+    if not await _require_admin(update):
+        return
+
+    from bot.notifications.daily_summary import send_daily_summary
+    chat_id = update.effective_chat.id
+    ok = await send_daily_summary(context.bot, context.bot_data.get('pool'), chat_id=chat_id)
+    if not ok:
+        await context.bot.send_message(chat_id=chat_id, text='Не удалось собрать сводку, подробности в логе (DAILY_SUMMARY_ERROR).')
 
 
 async def handle_admin_cleanup(

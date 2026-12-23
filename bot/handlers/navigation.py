@@ -33,6 +33,10 @@ async def handle_navigation(
         return
 
     if data == 'nav:expand':
+        if not context.user_data.get('event_ids'):
+            # после рестарта список в памяти пропал: карточку не заменяем, как у «вперёд/назад»
+            await query.answer('Сессия истекла. Выбери фильтр заново.', show_alert=True)
+            return
         await query.answer()
         context.user_data['expanded'] = True
         await show_current_event(update, context, pool)
