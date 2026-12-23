@@ -13,6 +13,7 @@ from collector.parsers.zarko_tusic import ZarkoTusicParser
 from collector.parsers.running_beg import RunningBegParser
 from db.ai_seen import load_seen, mark_seen, text_hash
 from collector.ai.service import ai_service
+from collector import digest_split
 from collector.categorizer_v2 import categorize
 from shared.categories import normalize_categories
 from shared.config import config
@@ -186,6 +187,13 @@ async def fetch_new_messages(
             )
             continue
         parsed.append((message, events, message.date.replace(tzinfo=timezone.utc)))
+
+    # дайджесты каналов из channels.digest_split режем на события ДО запросов к AI: строки оцениваются как обычные посты
+    split_cfg = digest_split.load_config((config.get('channels') or {}).get('digest_split'))
+    if split_cfg.applies(channel):
+        parsed = await digest_split.apply_digest_split(
+            pool, channel, parsed, now, split_cfg, _channel_id,
+            parsing_cfg=config.get('parsing') or {}, deduplication_cfg=config.get('deduplication') or {})
 
     prefetched = await _prefetch_ai(pool, channel, parsed, retention, now)
 

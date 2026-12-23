@@ -41,3 +41,9 @@ def test_ambiguous_goes_to_dictionary_and_is_marked_unreliable():
 def test_missing_category_falls_back():
     it = PolakoScraper()._build_item(ev(None, "Stand up вечер"))
     assert it.category_basis in ("dict", "none") and it.category_hint is None
+
+
+def test_gastro_section_is_known_and_goes_to_dictionary_and_ai():
+    assert "Gastro susreti i degustacije" in CATEGORY_MAP and CATEGORY_MAP["Gastro susreti i degustacije"] is None
+    it = PolakoScraper()._build_item(ev("Gastro susreti i degustacije", "Дегустация вин"))
+    assert it.category_basis in ("dict", "none")

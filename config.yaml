@@ -96,6 +96,13 @@ channels:
       parser: "zarko_tusic"
     - name: "@runningbeg"
       parser: "running_beg"
+  digest_split: # ИИ-разрезание постов-дайджестов на события (collector/digest_split.py)
+    mode: shadow                 # off | shadow (ИИ режет и пишет logs/digest_split_audit.jsonl, в БД прежний пост) | on
+    channels: [ "@sta_imas_beograd", "@vstrechi_v_belgrade", "@obitaniya_sreda", "@auditoria_belgrade" ]
+    max_chars: 8000              # длиннее — не режем
+    max_items: 60                # больше строк в ответе — не режем
+    max_age_days: 10             # посты старше не режем
+    max_per_run: 10              # запросов на разрезание за один проход канала
 
 translation:
   method: on
