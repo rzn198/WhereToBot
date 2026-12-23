@@ -55,6 +55,7 @@ from bot.handlers.admin_duplicates import (
     handle_dedup_action,
 )
 from bot.handlers.admin_dedup_ai import handle_dd_action, handle_dd_nav
+from bot.handlers.errors import handle_error
 from bot.handlers.admin_panel import (
     handle_admin_panel,
     handle_admin_restart,
@@ -62,6 +63,7 @@ from bot.handlers.admin_panel import (
     handle_admin_cleanup,
     handle_admin_cleanup_confirm,
     handle_admin_push_preview,
+    handle_admin_status,
     handle_admin_hidden_events,
     handle_admin_hidden_nav,
     handle_admin_hidden_date,
@@ -208,6 +210,7 @@ async def main():
     bot_scheduler = start_bot_scheduler(app.bot, pool)
 
     app.add_handler(TypeHandler(Update, _session_middleware), group=-1)
+    app.add_error_handler(handle_error)
 
     app.add_handler(CommandHandler('start', handle_start))
     app.add_handler(CommandHandler('cancel', handle_cancel))
@@ -269,6 +272,7 @@ async def main():
 
     app.add_handler(CallbackQueryHandler(handle_admin_cleanup, pattern='^admin_panel:cleanup$'))
     app.add_handler(CallbackQueryHandler(handle_admin_push_preview, pattern='^admin_panel:push_preview$'))
+    app.add_handler(CallbackQueryHandler(handle_admin_status, pattern='^admin_panel:status$'))
     app.add_handler(CallbackQueryHandler(handle_admin_cleanup_confirm, pattern='^admin_panel:cleanup_confirm$'))
 
     app.add_handler(CallbackQueryHandler(handle_admin_hidden_events, pattern='^admin_panel:hidden_events$'))

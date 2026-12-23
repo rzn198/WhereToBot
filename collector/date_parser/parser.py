@@ -85,6 +85,22 @@ def _normalize_year(
     return year
 
 
+_UNPARSED_SEEN: set[str] = set()
+_UNPARSED_SEEN_MAX = 5000
+
+
+def _log_unparsed(text: str) -> None:
+    """UNPARSED один раз на текст за жизнь процесса: каждый цикл заново читает последние посты каналов,
+    и без этого одна и та же строка пишется в лог каждый прогон (16 942 строки за месяц от 219 постов)."""
+    key = text[:200]
+    if key in _UNPARSED_SEEN:
+        return
+    if len(_UNPARSED_SEEN) >= _UNPARSED_SEEN_MAX:
+        _UNPARSED_SEEN.clear()
+    _UNPARSED_SEEN.add(key)
+    logger.warning(f"UNPARSED | text={text[:80]!r}")
+
+
 def parse_date(text: str, published_at: date) -> date | None:
     """
 
@@ -202,5 +218,5 @@ def parse_date(text: str, published_at: date) -> date | None:
         )
         return result
 
-    logger.warning(f"UNPARSED | text={text[:80]!r}")
+    _log_unparsed(text)
     return None

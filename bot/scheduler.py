@@ -6,6 +6,7 @@ import shutil
 from shared.config import config
 from bot.notifications.push import catch_up_push, send_push_notifications
 from bot.alerts import send_scheduled_alerts
+from bot.notifications.daily_summary import load_settings as summary_settings, send_daily_summary
 from bot.middleware.locks import cleanup_stale_locks
 
 
@@ -66,6 +67,24 @@ def start_bot_scheduler(bot, pool) -> AsyncIOScheduler:
             name='Push catch-up',
             max_instances=1,
         )
+
+    sm = summary_settings(config.get('daily_summary'))
+    if sm['mode'] == 'on':
+        scheduler.add_job(
+            send_daily_summary,
+            trigger='cron',
+            hour=sm['hour'],
+            minute=sm['minute'],
+            timezone=push_cfg['timezone'],       # по Белграду, как пуш
+            args=[bot, pool],
+            id='daily_summary',
+            name='Daily admin summary',
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+    else:
+        logger.info("Daily summary disabled (daily_summary.mode: off)")
 
     scheduler.add_job(
         job_cleanup,

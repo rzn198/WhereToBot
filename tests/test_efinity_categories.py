@@ -10,6 +10,7 @@ CATS = [
     {"Id": 6, "NameEN": "SPORT", "Subcategories": [{"Id": 61, "NameEN": "ICE HOCKEY"}]},
     {"Id": 7, "NameEN": "MUSEUM", "Subcategories": [{"Id": 71, "NameEN": "PALATA NAUKE"}]},
     {"Id": 8, "NameEN": "NEW YEAR 2027", "Subcategories": [{"Id": 81, "NameEN": "NEW YEAR 2027"}]},
+    {"Id": 9, "NameEN": "MOVIE", "Subcategories": [{"Id": 91, "NameEN": "MOVIE"}]},
 ]
 
 
@@ -67,3 +68,7 @@ def test_event_without_categories_is_default():
 
 def test_comedy_and_theatre_do_not_duplicate_label():
     assert resolve([2], [21])[0] == ["Кино/Театр"]
+
+
+def test_movie_is_cinema_from_site():
+    assert resolve([9], [91]) == (["Кино/Театр"], "site", "MOVIE / MOVIE")

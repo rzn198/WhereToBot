@@ -96,6 +96,16 @@ class AIClient:
         return self.configured and not self._dead and self._idx < len(self.models)
 
     @property
+    def auth_failed(self) -> bool:
+        """Ключ отвергнут (401/403) в этом прогоне."""
+        return self._dead
+
+    @property
+    def exhausted(self) -> bool:
+        """Все модели из цепочки отказали в этом прогоне (ключ при этом принят)."""
+        return bool(self.models) and not self._dead and self._idx >= len(self.models)
+
+    @property
     def current_model(self) -> str | None:
         return self.models[self._idx] if self._idx < len(self.models) else None
 

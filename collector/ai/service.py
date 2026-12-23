@@ -126,8 +126,31 @@ class AIParsingService:
             f"date_disagree={c['date_disagree']} cat_disagree={c['cat_disagree']} non_event={c['non_event']} "
             f"ai_used_date={c['ai_date']} ai_used_cats={c['ai_cats']} | "
             + (self._client.stats.line() if self._client else "no client"))
+        await self._report_usage()
         if self._client is not None:
             await self._client.aclose()
+
+    async def _report_usage(self) -> None:
+        """Запись в logs/ai_usage.jsonl (для сводки админу) и алерты на сбои ИИ. Никогда не бросает исключений."""
+        try:
+            from shared import ai_health, ai_usage
+            from shared.config import config
+            c = self.counters
+            rec = {'process': 'parsing', 'resolved': c['resolved'], 'fallback': c['fallback'],
+                   **ai_usage.client_fields(self._client)}
+            ai_usage.append(rec)
+            settings = ai_health.load_settings(config.get('ai_alerts'))
+            if not settings['enabled']:
+                return
+            for text in ai_health.monitor.process('ИИ-парсинг постов', rec, settings):
+                ai_usage.append({'process': 'alert', 'text': text})
+                if config.get('env') == 'local':
+                    logger.info(f"AI_ALERT_LOCAL | {text}")
+                    continue
+                from deduplicator.notify import send_admin
+                await send_admin(f"[collector · {config.get('env', 'production')}]\n{text}")
+        except Exception as e:
+            logger.warning(f"AI_USAGE_REPORT_ERROR | {type(e).__name__}: {e}")
 
     # ------------------------------------------------------------------ основное
 

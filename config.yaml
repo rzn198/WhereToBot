@@ -53,6 +53,22 @@ push:
   catchup_until: "20:00" # если бот лежал в 09:00, при старте досылает до этого часа (Белград)
   max_chars: 200        # сколько символов поста показывать в строке пуша
 
+daily_summary:               # ежедневная сводка «как дела» админу (кнопка «📋 Как дела» в админке работает всегда)
+  mode: on                    # on | off
+  time: "09:00"               # время отправки (Белград)
+
+ai_alerts:                    # алерты админу на сбои ИИ-парсинга постов (после прогона коллектора)
+  enabled: true
+  min_calls: 20               # пороги долей учитываются, если оценено не меньше стольких постов
+  fallback_share: 0.30        # доля постов, ушедших на regex/словарь вместо ИИ
+  bad_output_share: 0.25      # доля битых ответов модели от всех запросов
+  consecutive_runs: 2         # сколько плохих прогонов подряд до алерта (ключ отвергнут / модели исчерпаны — сразу)
+  remind_hours: 24            # повтор алерта, пока плохо
+
+error_alerts:                 # алерт админу о необработанных ошибках бота
+  enabled: true
+  min_interval_minutes: 60
+
 cinema_collector:
   parse_interval_hours: 8
   detail_cache_hours: 24        # кеш страниц деталей кино; 0 — выключить кеш
@@ -96,6 +112,13 @@ channels:
       parser: "zarko_tusic"
     - name: "@runningbeg"
       parser: "running_beg"
+  digest_split: # ИИ-разрезание постов-дайджестов на события (collector/digest_split.py)
+    mode: shadow                 # off | shadow (ИИ режет и пишет logs/digest_split_audit.jsonl, в БД прежний пост) | on
+    channels: [ "@sta_imas_beograd", "@vstrechi_v_belgrade", "@obitaniya_sreda", "@auditoria_belgrade" ]
+    max_chars: 8000              # длиннее — не режем
+    max_items: 60                # больше строк в ответе — не режем
+    max_age_days: 10             # посты старше не режем
+    max_per_run: 10              # запросов на разрезание за один проход канала
 
 translation:
   method: on

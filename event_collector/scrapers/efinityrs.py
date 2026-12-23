@@ -36,6 +36,7 @@ CATEGORIES: dict[str, dict[str, str]] = {
     "drama":                 {"group": "theater",  "type": "drama"},
     "monodrama":             {"group": "theater",  "type": "drama"},
     "theatrical performances": {"group": "theater", "type": "performance"},
+    "movie":                 {"group": "theater",  "type": "movie"},        # кино (ANDREJ RUBLJOV...): «Кино/Театр»
     "circus":                {"group": "circus",   "type": "performance"},
     "concerts":              {"group": "music",    "type": "concert"},
     "museum":                {"group": "museum",   "type": "exhibition"},

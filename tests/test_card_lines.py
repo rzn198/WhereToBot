@@ -102,7 +102,12 @@ def test_check_title_accepts_latin_from_source_and_russian_description():
     assert check_title('🎸 Dubioza Kolektiv', src, 40) == 'Dubioza Kolektiv'
 
 
-@pytest.mark.parametrize('raw', [None, 5, '', ' ', 'x', 'Madonna', 'Dubioza https://x.rs', 'Dubioza @band', 'Dubioza #rock',
+@pytest.mark.parametrize('title', ['Квиз IQ Box «Рок VS Поп» #3', 'For The Sick & Disturbed #8', 'SEO Talks #5', 'AWS User Group KRK #78'])
+def test_check_title_accepts_issue_number(title):
+    assert check_title(title, title, 60) == title                   # «#N» — номер выпуска, не хэштег
+
+
+@pytest.mark.parametrize('raw', [None, 5, '', ' ', 'x', 'Madonna', 'Dubioza https://x.rs', 'Dubioza @band', 'Dubioza #rock', 'Dubioza t.me/x', 'Dubioza www.x.rs',
                                   'Dubioza Kolektiv ' * 10])
 def test_check_title_rejects(raw):
     with pytest.raises(BadCardLine):
