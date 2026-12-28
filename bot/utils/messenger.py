@@ -1,8 +1,38 @@
+import hashlib
+
 from loguru import logger
 from telegram import InlineKeyboardMarkup, InputMediaPhoto, LinkPreviewOptions
 from telegram.error import BadRequest, TelegramError
 
 CAPTION_LIMIT = 1024
+
+
+def _is_not_modified(error: Exception) -> bool:
+    return 'message is not modified' in str(error).lower()
+
+
+def _content_signature(target_type, photo, text, entities, parse_mode, disable_link_preview) -> str:
+    """Отпечаток содержимого сообщения без клавиатуры: тип, фото, текст, разметка."""
+    raw = repr((
+        target_type,
+        photo if target_type == 'photo' else None,
+        text,
+        list(entities) if entities else None,
+        parse_mode,
+        bool(disable_link_preview),
+    ))
+    return hashlib.sha1(raw.encode('utf-8')).hexdigest()
+
+
+async def _delete_stale(context, chat_id: int, message_id: int | None) -> None:
+    """Удаляет старое меню-сообщение ПОСЛЕ того, как новое уже отправлено: чат не «схлопывается» и не мигает."""
+    if not message_id:
+        return
+    try:
+        await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
+        logger.debug(f"MESSENGER_DELETED | msg_id={message_id}")
+    except Exception as del_e:
+        logger.warning(f"MESSENGER_DELETE_FAIL | {del_e}")
 
 
 async def edit_or_send(
@@ -28,10 +58,41 @@ async def edit_or_send(
 
     effective_parse_mode = parse_mode if not entities else None
 
+    signature = _content_signature(
+        target_type, photo, text, entities, effective_parse_mode, disable_link_preview,
+    )
+
+    # старое сообщение, которое надо убрать после отправки нового (фото ↔ текст редактировать нельзя)
+    stale_message_id = None
+
     if menu_message_id:
+        # Содержимое то же, меняются только кнопки («Напомнить» / «Удалить»): правим одну клавиатуру,
+        # текст и фото не трогаем — клиент не перерисовывает сообщение.
+        same_content = (
+            context.user_data.get('menu_content_sig') == signature
+            and context.user_data.get('menu_content_msg') == menu_message_id
+            and current_type == target_type
+        )
+        if same_content:
+            try:
+                logger.debug(f"MESSENGER | markup-only | msg_id={menu_message_id}")
+                await context.bot.edit_message_reply_markup(
+                    chat_id=chat_id,
+                    message_id=menu_message_id,
+                    reply_markup=keyboard,
+                )
+                await _save_session(context, effective_user_id)
+                return
+            except BadRequest as e:
+                if _is_not_modified(e):
+                    return
+                logger.warning(f"MESSENGER_MARKUP_FAIL | {e} | msg_id={menu_message_id}")
+            except TelegramError as e:
+                logger.warning(f"MESSENGER_MARKUP_ERROR | {e} | msg_id={menu_message_id}")
+
         try:
-            if current_type == 'photo' and target_type == 'photo':
-                logger.debug(f"MESSENGER | photo→photo | msg_id={menu_message_id}")
+            if target_type == 'photo':
+                logger.debug(f"MESSENGER | {current_type}→photo | msg_id={menu_message_id}")
                 await context.bot.edit_message_media(
                     chat_id=chat_id,
                     message_id=menu_message_id,
@@ -44,38 +105,15 @@ async def edit_or_send(
                     reply_markup=keyboard,
                 )
                 context.user_data['message_type'] = 'photo'
+                context.user_data['menu_content_sig'] = signature
+                context.user_data['menu_content_msg'] = menu_message_id
                 await _save_session(context, effective_user_id)
                 return
 
-            elif current_type == 'text' and target_type == 'photo':
-                logger.debug(f"MESSENGER | text→photo | msg_id={menu_message_id}")
-                await context.bot.edit_message_media(
-                    chat_id=chat_id,
-                    message_id=menu_message_id,
-                    media=InputMediaPhoto(
-                        media=photo,
-                        caption=text,
-                        parse_mode=effective_parse_mode,
-                        caption_entities=entities,
-                    ),
-                    reply_markup=keyboard,
-                )
-                context.user_data['message_type'] = 'photo'
-                await _save_session(context, effective_user_id)
-                return
-
-            elif current_type == 'photo' and target_type == 'text':
+            elif current_type == 'photo':
+                # фото-сообщение нельзя превратить в текстовое: отправим новое, старое удалим после отправки
                 logger.debug(f"MESSENGER | photo→text | msg_id={menu_message_id}")
-                try:
-                    await context.bot.delete_message(
-                        chat_id=chat_id,
-                        message_id=menu_message_id,
-                    )
-                    logger.debug(f"MESSENGER_DELETED | msg_id={menu_message_id}")
-                except Exception as del_e:
-                    logger.warning(f"MESSENGER_DELETE_FAIL | {del_e}")
-                context.user_data.pop('menu_message_id', None)
-                menu_message_id = None
+                stale_message_id = menu_message_id
 
             else:
                 logger.debug(f"MESSENGER | text→text | msg_id={menu_message_id}")
@@ -89,21 +127,21 @@ async def edit_or_send(
                     link_preview_options=link_preview,
                 )
                 context.user_data['message_type'] = 'text'
+                context.user_data['menu_content_sig'] = signature
+                context.user_data['menu_content_msg'] = menu_message_id
                 await _save_session(context, effective_user_id)
                 return
 
         except BadRequest as e:
+            if _is_not_modified(e):
+                # Telegram: ни текст, ни кнопки не изменились — сообщение уже в нужном виде
+                logger.debug(f"MESSENGER_NOT_MODIFIED | msg_id={menu_message_id}")
+                context.user_data['message_type'] = target_type
+                context.user_data['menu_content_sig'] = signature
+                context.user_data['menu_content_msg'] = menu_message_id
+                return
             logger.warning(f"MESSENGER_FAIL | {e} | msg_id={menu_message_id}")
-            try:
-                await context.bot.delete_message(
-                    chat_id=chat_id,
-                    message_id=menu_message_id,
-                )
-                logger.debug(f"MESSENGER_DELETED | msg_id={menu_message_id}")
-            except Exception as del_e:
-                logger.warning(f"MESSENGER_DELETE_FAIL | {del_e}")
-            context.user_data.pop('menu_message_id', None)
-            menu_message_id = None
+            stale_message_id = menu_message_id
 
         except TelegramError as e:
             logger.error(f"MESSENGER_ERROR | {e} | msg_id={menu_message_id}")
@@ -146,8 +184,13 @@ async def edit_or_send(
         context.user_data['message_type'] = 'text'
 
     context.user_data['menu_message_id'] = sent.message_id
+    context.user_data['menu_content_sig'] = (
+        signature if context.user_data['message_type'] == target_type else None
+    )
+    context.user_data['menu_content_msg'] = sent.message_id
     logger.debug(f"MESSENGER_SENT | type={context.user_data['message_type']} | new_msg_id={sent.message_id}")
     await _save_session(context, effective_user_id)
+    await _delete_stale(context, chat_id, stale_message_id)
 
 
 async def _save_session(context, user_id: int | None) -> None:

@@ -16,6 +16,7 @@ def make_context(message_type='text', menu_message_id=123, user_id=None):
     context.bot.edit_message_media = AsyncMock()
     context.bot.edit_message_text = AsyncMock()
     context.bot.delete_message = AsyncMock()
+    context.bot.edit_message_reply_markup = AsyncMock()
     context.bot.send_photo = AsyncMock(return_value=MagicMock(message_id=456))
     context.bot.send_message = AsyncMock(return_value=MagicMock(message_id=456))
     return context
@@ -157,3 +158,80 @@ async def test_save_session_called_on_photo_to_photo_transition():
             keyboard=MagicMock(), photo='PHOTO_ID',
         )
         mock_save.assert_called_once_with(context, 555)
+
+
+@pytest.mark.asyncio
+async def test_photo_to_text_sends_new_before_deleting_old():
+    """Фото → текст: сначала отправка нового, потом удаление старого (без «схлопывания» чата)."""
+    context = make_context(message_type='photo')
+    order = []
+    context.bot.send_message = AsyncMock(
+        side_effect=lambda **kw: order.append('send') or MagicMock(message_id=456))
+    context.bot.delete_message = AsyncMock(side_effect=lambda **kw: order.append('delete'))
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock(), photo=None)
+    assert order == ['send', 'delete']
+    assert context.bot.delete_message.call_args.kwargs['message_id'] == 123
+    assert context.user_data['menu_message_id'] == 456
+
+
+@pytest.mark.asyncio
+async def test_same_content_edits_only_markup():
+    context = make_context(message_type='text')
+    kb = MagicMock()
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=kb)
+    context.bot.edit_message_text.reset_mock()
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=kb)
+    context.bot.edit_message_text.assert_not_called()
+    context.bot.edit_message_reply_markup.assert_called_once()
+    context.bot.delete_message.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_same_photo_content_does_not_reload_media():
+    context = make_context(message_type='photo')
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock(), photo='P')
+    context.bot.edit_message_media.reset_mock()
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock(), photo='P')
+    context.bot.edit_message_media.assert_not_called()
+    context.bot.edit_message_reply_markup.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_changed_text_does_full_edit():
+    context = make_context(message_type='text')
+    await edit_or_send(context=context, chat_id=100, text='Один', keyboard=MagicMock())
+    await edit_or_send(context=context, chat_id=100, text='Два', keyboard=MagicMock())
+    assert context.bot.edit_message_text.call_count == 2
+    context.bot.edit_message_reply_markup.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_not_modified_does_not_delete_or_resend():
+    from telegram.error import BadRequest
+    context = make_context(message_type='text')
+    context.bot.edit_message_text = AsyncMock(side_effect=BadRequest('Message is not modified: ...'))
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock())
+    context.bot.delete_message.assert_not_called()
+    context.bot.send_message.assert_not_called()
+    assert context.user_data['menu_message_id'] == 123
+
+
+@pytest.mark.asyncio
+async def test_other_bad_request_sends_new_then_deletes_old():
+    from telegram.error import BadRequest
+    context = make_context(message_type='text')
+    context.bot.edit_message_text = AsyncMock(side_effect=BadRequest('Message to edit not found'))
+    order = []
+    context.bot.send_message = AsyncMock(
+        side_effect=lambda **kw: order.append('send') or MagicMock(message_id=456))
+    context.bot.delete_message = AsyncMock(side_effect=lambda **kw: order.append('delete'))
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock())
+    assert order == ['send', 'delete']
+    assert context.user_data['menu_message_id'] == 456
+
+
+@pytest.mark.asyncio
+async def test_new_message_resets_content_signature():
+    context = make_context(menu_message_id=None)
+    await edit_or_send(context=context, chat_id=100, text='Текст', keyboard=MagicMock())
+    assert context.user_data['menu_content_msg'] == 456
